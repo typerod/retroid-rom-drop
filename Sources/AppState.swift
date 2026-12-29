@@ -102,6 +102,23 @@ final class AppState: ObservableObject {
             if manualAddress.isEmpty || !foundDevices.contains(where: { $0.id == manualAddress }) {
                 manualAddress = firstConnect.address
             }
+            // Auto-connect to already-paired mDNS device if none is currently attached
+            if foundDevices.isEmpty {
+                let connRes = await adb.connect(address: firstConnect.address)
+                let connOut = connRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                if connOut.lowercased().contains("connected to") || connOut.lowercased().contains("already connected") {
+                    log("Auto-connected to \(firstConnect.address)")
+                    UserDefaults.standard.set(firstConnect.address, forKey: "lastAddress")
+                    let updated = await adb.discoverDevices()
+                    devices = updated
+                    selectedDeviceID = updated.first?.id ?? ""
+                    if let dev = selectedDevice {
+                        statusMessage = "Connected to \(dev.displayName)"
+                        await loadStorageAndSystems(serial: dev.id)
+                        return
+                    }
+                }
+            }
         }
         if let firstPair = foundMDNS.first(where: { $0.type == "pairing" }), pairAddress.isEmpty {
             pairAddress = firstPair.address

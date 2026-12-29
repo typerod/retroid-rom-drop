@@ -385,7 +385,13 @@ struct ContentView: View {
                     Task { await state.startTransfer() }
                 } label: {
                     let size = ByteCountFormatter.string(fromByteCount: state.totalQueuedBytes, countStyle: .file)
-                    Text(state.queuedCount > 0 ? "Push \(state.queuedCount) File(s) (\(size))" : "Push to Retroid")
+                    if state.selectedDevice == nil {
+                        Text("Connect Retroid to Push")
+                    } else if state.hasUnassignedQueuedItems {
+                        Text("Select Target System")
+                    } else {
+                        Text(state.queuedCount > 0 ? "Push \(state.queuedCount) File(s) (\(size))" : "Push to Retroid")
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(state.selectedDevice == nil || state.queuedCount == 0 || state.hasUnassignedQueuedItems)

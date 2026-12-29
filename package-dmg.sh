@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="RetroidROMDrop"
 DISPLAY_NAME="Retroid ROM Drop"
-VERSION="1.1.2"
+VERSION="1.1.3"
 APP_BUNDLE="$ROOT/build/$APP_NAME.app"
 STAGE_DIR="$ROOT/build/dmg_stage"
 DMG_PATH="$ROOT/build/${APP_NAME}-${VERSION}-arm64.dmg"
