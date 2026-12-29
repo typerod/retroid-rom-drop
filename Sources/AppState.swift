@@ -26,6 +26,8 @@ final class AppState: ObservableObject {
     @Published var showLogs: Bool = false
     @Published var isDropTargeted: Bool = false
     @Published var currentTransferredBytes: Int64 = 0
+    @Published var currentSpeedMBps: Double = 0
+    @Published var currentETAString: String = ""
     @Published var remoteFiles: [String] = []
 
     private let adb = ADBService.shared
@@ -359,6 +361,9 @@ final class AppState: ObservableObject {
             let remoteDir = (remoteFull as NSString).deletingLastPathComponent
 
             currentTransferredBytes = 0
+            currentSpeedMBps = 0
+            currentETAString = ""
+            let itemStart = Date()
             queue[idx].status = .transferring(0.0)
             statusMessage = "Copying \(item.fileName) → \(item.targetSystem)…"
             log("Pushing \(item.fileName) (\(item.formattedSize)) → \(remoteFull)")
@@ -374,13 +379,23 @@ final class AppState: ObservableObject {
                 Task { @MainActor in
                     guard let self, let i = self.queue.firstIndex(where: { $0.id == itemID }) else { return }
                     self.queue[i].status = .transferring(pct)
-                    if let bytes {
-                        self.currentTransferredBytes = bytes
-                    }
-                    let doneStr = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
                     let pctStr = String(format: "%.0f%%", pct * 100)
-                    if let doneStr {
-                        self.statusMessage = "Copying \(item.fileName) — \(doneStr) / \(item.formattedSize) (\(pctStr))"
+                    let elapsed = Date().timeIntervalSince(itemStart)
+                    if let bytes, bytes > 0 {
+                        self.currentTransferredBytes = bytes
+                        let doneStr = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                        if elapsed >= 1.5 {
+                            let bps = Double(bytes) / elapsed
+                            let mbps = bps / (1024 * 1024)
+                            let remainingBytes = max(Double(item.sizeBytes - bytes), 0)
+                            let etaSecs = bps > 0 ? remainingBytes / bps : 0
+                            let etaText = Self.formatETA(etaSecs)
+                            self.currentSpeedMBps = mbps
+                            self.currentETAString = etaText
+                            self.statusMessage = String(format: "Copying %@ — %@ / %@ (%@) · %.1f MB/s · %@", item.fileName, doneStr, item.formattedSize, pctStr, mbps, etaText)
+                        } else {
+                            self.statusMessage = "Copying \(item.fileName) — \(doneStr) / \(item.formattedSize) (\(pctStr))"
+                        }
                     } else {
                         self.statusMessage = "Copying \(item.fileName) — \(pctStr)"
                     }
@@ -407,6 +422,18 @@ final class AppState: ObservableObject {
             statusMessage = "Finished: \(doneCount) copied" + (failCount > 0 ? ", \(failCount) failed" : "!")
         }
         await loadStorageAndSystems(serial: dev.id)
+    }
+
+    private static func formatETA(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        if total <= 1 { return "almost done" }
+        if total < 60 { return "~\(total)s left" }
+        let m = total / 60
+        let s = total % 60
+        if m < 60 { return s > 0 ? "~\(m)m \(s)s left" : "~\(m)m left" }
+        let h = m / 60
+        let remM = m % 60
+        return "~\(h)h \(remM)m left"
     }
 
     func cancelTransfer() {

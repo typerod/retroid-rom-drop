@@ -243,11 +243,20 @@ struct ContentView: View {
                             Spacer()
 
                             if case .transferring(let pct) = item.status {
-                                ProgressView(value: pct)
-                                    .frame(width: 120)
-                                Text(String(format: "%.0f%%", pct * 100))
-                                    .font(.caption.monospacedDigit())
-                                    .frame(width: 36, alignment: .trailing)
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        ProgressView(value: pct)
+                                            .frame(width: 110)
+                                        Text(String(format: "%.0f%%", pct * 100))
+                                            .font(.caption.monospacedDigit())
+                                            .frame(width: 34, alignment: .trailing)
+                                    }
+                                    if !state.currentETAString.isEmpty {
+                                        Text(String(format: "%.1f MB/s · %@", state.currentSpeedMBps, state.currentETAString))
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
                             } else {
                                 Text(item.status.label)
                                     .font(.caption)
