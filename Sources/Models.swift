@@ -132,8 +132,38 @@ enum SystemCatalog {
         case "j64": return "atarijaguar"
         case "nsp", "xci": return "switch"
         case "p8": return "pico-8"
+        case "iso": return detectISOSystem(url: url) ?? fallback
         default: return fallback
         }
+    }
+
+    static func detectISOSystem(url: URL) -> String? {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+
+        // Read first 36 KB (covers Nintendo magic bytes + ISO9660 primary volume descriptor at 0x8000)
+        guard let data = try? fh.read(upToCount: 0x9000), data.count >= 0x20 else { return nil }
+        let bytes = [UInt8](data)
+
+        // Wii disc magic at 0x18: 5D 1C 9E A3
+        if bytes[0x18] == 0x5D && bytes[0x19] == 0x1C && bytes[0x1A] == 0x9E && bytes[0x1B] == 0xA3 {
+            return "wii"
+        }
+        // GameCube disc magic at 0x1C: C2 33 9F 3D
+        if bytes[0x1C] == 0xC2 && bytes[0x1D] == 0x33 && bytes[0x1E] == 0x9F && bytes[0x1F] == 0x3D {
+            return "gc"
+        }
+        // ISO9660 Primary Volume Descriptor at 0x8000
+        if bytes.count >= 0x8050 {
+            let pvd = String(decoding: bytes[0x8000..<0x8050], as: UTF8.self).uppercased()
+            if pvd.contains("PSP GAME") {
+                return "psp"
+            }
+            if pvd.contains("PLAYSTATION") {
+                return "ps2"
+            }
+        }
+        return nil
     }
 
     static func isMacJunk(_ url: URL) -> Bool {
