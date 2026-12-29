@@ -121,14 +121,14 @@ struct ContentView: View {
                 } label: {
                     Label("Browse", systemImage: "folder")
                 }
-                .disabled(state.selectedDevice == nil || state.storageInfo == nil)
+                .disabled(state.selectedDevice == nil || state.storageInfo == nil || state.effectiveTargetFolder.isEmpty)
 
                 Button {
                     Task { await state.cleanJunkInSelectedSystem() }
                 } label: {
                     Label("Clean ._*", systemImage: "sparkles")
                 }
-                .disabled(state.selectedDevice == nil || state.storageInfo == nil || state.isBusy)
+                .disabled(state.selectedDevice == nil || state.storageInfo == nil || state.effectiveTargetFolder.isEmpty || state.isBusy)
 
                 Button {
                     Task { await state.launchESDE() }
@@ -150,6 +150,7 @@ struct ContentView: View {
                 .font(.subheadline.weight(.medium))
 
             Picker("System", selection: $state.selectedSystem) {
+                Text("— Select a system —").tag("")
                 ForEach(state.systemFolders, id: \.self) { folder in
                     Text(SystemCatalog.displayLabel(for: folder)).tag(folder)
                 }
@@ -230,9 +231,9 @@ struct ContentView: View {
                                     Text(item.formattedSize)
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
-                                    Text("→ ROMs/\(item.targetSystem)/")
+                                    Text(item.targetSystem.isEmpty ? "⚠ Select Target System" : "→ ROMs/\(item.targetSystem)/")
                                         .font(.caption.monospaced())
-                                        .foregroundStyle(.blue)
+                                        .foregroundStyle(item.targetSystem.isEmpty ? .orange : .blue)
                                 }
                             }
 
@@ -360,10 +361,13 @@ struct ContentView: View {
             }
 
             if state.isTransferring {
-                Button("Cancel") {
+                Button(role: .destructive) {
                     state.cancelTransfer()
+                } label: {
+                    Label("Cancel", systemImage: "stop.circle.fill")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
             } else {
                 Button {
                     Task { await state.startTransfer() }
@@ -372,7 +376,7 @@ struct ContentView: View {
                     Text(state.queuedCount > 0 ? "Push \(state.queuedCount) File(s) (\(size))" : "Push to Retroid")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(state.selectedDevice == nil || state.queuedCount == 0)
+                .disabled(state.selectedDevice == nil || state.queuedCount == 0 || state.hasUnassignedQueuedItems)
             }
         }
         .padding(.horizontal, 16)

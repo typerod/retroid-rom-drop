@@ -12,7 +12,7 @@ final class AppState: ObservableObject {
 
     @Published var storageInfo: StorageInfo?
     @Published var systemFolders: [String] = SystemCatalog.commonSystems
-    @Published var selectedSystem: String = "ps2"
+    @Published var selectedSystem: String = ""
     @Published var customSubfolder: String = ""
     @Published var autoDetectSystem: Bool = true
 
@@ -36,9 +36,17 @@ final class AppState: ObservableObject {
     }
 
     var effectiveTargetFolder: String {
+        guard !selectedSystem.isEmpty else { return "" }
         let sub = customSubfolder.trimmingCharacters(in: CharacterSet(charactersIn: " /"))
         if sub.isEmpty { return selectedSystem }
         return "\(selectedSystem)/\(sub)"
+    }
+
+    var hasUnassignedQueuedItems: Bool {
+        queue.contains {
+            if case .queued = $0.status { return $0.targetSystem.isEmpty }
+            return false
+        }
     }
 
     var totalQueuedBytes: Int64 {
@@ -116,8 +124,8 @@ final class AppState: ObservableObject {
         if let info = await adb.fetchStorageInfo(serial: serial) {
             storageInfo = info
             systemFolders = await adb.listSystemFolders(serial: serial, romsPath: info.romsPath)
-            if !systemFolders.contains(selectedSystem), let first = systemFolders.first {
-                selectedSystem = first
+            if !selectedSystem.isEmpty && !systemFolders.contains(selectedSystem) {
+                selectedSystem = ""
             }
             log("SD card detected: \(info.sdRoot) (\(info.free) free / \(info.total))")
         } else {
@@ -222,6 +230,10 @@ final class AppState: ObservableObject {
 
     func applySelectedSystemToQueued() {
         let target = effectiveTargetFolder
+        guard !target.isEmpty else {
+            statusMessage = "Pick a Target System first."
+            return
+        }
         for i in queue.indices {
             if case .queued = queue[i].status {
                 queue[i].targetSystem = target
@@ -285,6 +297,10 @@ final class AppState: ObservableObject {
 
     func clearAll() {
         guard !isTransferring else { return }
+        if hasUnassignedQueuedItems {
+            statusMessage = "Select a Target System (and click Apply to Queued) before pushing."
+            return
+        }
         queue.removeAll()
         statusMessage = "Queue cleared."
     }
@@ -299,6 +315,10 @@ final class AppState: ObservableObject {
             return
         }
         guard !isTransferring else { return }
+        if hasUnassignedQueuedItems {
+            statusMessage = "Select a Target System (and click Apply to Queued) before pushing."
+            return
+        }
 
         isTransferring = true
         cancelRequested = false
@@ -381,6 +401,10 @@ final class AppState: ObservableObject {
 
     func cleanJunkInSelectedSystem() async {
         guard let dev = selectedDevice, let storage = storageInfo else { return }
+        guard !effectiveTargetFolder.isEmpty else {
+            statusMessage = "Select a Target System first."
+            return
+        }
         isBusy = true
         defer { isBusy = false }
         let path = "\(storage.romsPath)/\(effectiveTargetFolder)"
@@ -401,6 +425,10 @@ final class AppState: ObservableObject {
 
     func openRemoteBrowser() async {
         guard let dev = selectedDevice, let storage = storageInfo else { return }
+        guard !effectiveTargetFolder.isEmpty else {
+            statusMessage = "Select a Target System first."
+            return
+        }
         isBusy = true
         let path = "\(storage.romsPath)/\(effectiveTargetFolder)"
         remoteFiles = await adb.listRemoteFiles(serial: dev.id, dirPath: path)
