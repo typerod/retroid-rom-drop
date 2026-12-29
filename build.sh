@@ -26,10 +26,12 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <string>Retroid ROM Drop</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.0.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
@@ -39,6 +41,10 @@ cat > "$CONTENTS/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
+    cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
+fi
 
 echo "Compiling ${APP_NAME}..."
 swiftc \

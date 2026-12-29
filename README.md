@@ -1,5 +1,9 @@
 # Retroid ROM Drop
 
+<p align="center">
+  <img src="Resources/icon_preview.png" width="128" height="128" alt="Retroid ROM Drop Icon" />
+</p>
+
 A lightweight, native macOS SwiftUI app for copying ROMs to Android gaming handhelds (Retroid Pocket 4/5/Mini, Odin 2, Anbernic Android, etc.) over **USB or Wi-Fi ADB** — without dragging macOS `._*` and `.DS_Store` junk onto your exFAT SD card.
 
 > On a 1 TB exFAT SD card formatted with 512 KB blocks, every tiny 4 KB `._*` file created by macOS Finder wastes **0.5 MB** of disk space and slows down frontends like ES-DE. Retroid ROM Drop skips them automatically during transfer and includes a one-click cleaner for existing folders.
@@ -25,7 +29,7 @@ A lightweight, native macOS SwiftUI app for copying ROMs to Android gaming handh
 
 ## Installation
 
-1. Download **`RetroidROMDrop-1.0.0-arm64.dmg`** from the [Releases](https://github.com/typerod/retroid-rom-drop/releases) page.
+1. Download **`RetroidROMDrop-1.0.1-arm64.dmg`** from the [Releases](https://github.com/typerod/retroid-rom-drop/releases) page.
 2. Open the `.dmg` and drag **Retroid ROM Drop** into **Applications**.
 3. On first launch (since the app is ad-hoc signed, not Apple-notarized), right-click **Retroid ROM Drop** → **Open** (or allow it in **System Settings → Privacy & Security**).
 
@@ -40,7 +44,7 @@ No Xcode project required — builds directly with Swift Command Line Tools:
 
 Output:
 - App bundle: `build/RetroidROMDrop.app`
-- Installer DMG: `build/RetroidROMDrop-1.0.0-arm64.dmg`
+- Installer DMG: `build/RetroidROMDrop-1.0.1-arm64.dmg`
 
 ## License
 
