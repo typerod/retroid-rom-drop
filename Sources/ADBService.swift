@@ -191,17 +191,43 @@ final class ADBService: @unchecked Sendable {
         lock.unlock()
     }
 
+    func getRemoteFileSize(serial: String, remoteFilePath: String) async -> Int64? {
+        let safe = remoteFilePath.replacingOccurrences(of: "'", with: "'\\''")
+        let res = await run(["-s", serial, "shell", "stat -c%s '\(safe)' 2>/dev/null"])
+        let raw = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Int64(raw)
+    }
+
     func pushFile(
         serial: String,
         localURL: URL,
+        expectedBytes: Int64,
         remoteDir: String,
         remoteFilePath: String,
-        onProgress: @escaping @Sendable (Double) -> Void
+        onProgress: @escaping @Sendable (Double, Int64?) -> Void
     ) async -> CommandResult {
         let safeDir = remoteDir.replacingOccurrences(of: "'", with: "'\\''")
         _ = await run(["-s", serial, "shell", "mkdir -p '\(safeDir)'"])
 
-        return await withCheckedContinuation { continuation in
+        // Poll remote file size in parallel so progress ALWAYS updates smoothly
+        // even when adb push -p buffers its carriage-return output (non-TTY pipe).
+        let pollTask = Task.detached { [weak self] in
+            guard let self, expectedBytes > 0 else { return }
+            var bestPct: Double = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                if Task.isCancelled { break }
+                if let remoteBytes = await self.getRemoteFileSize(serial: serial, remoteFilePath: remoteFilePath) {
+                    let pct = min(max(Double(remoteBytes) / Double(expectedBytes), 0.0), 0.99)
+                    if pct >= bestPct {
+                        bestPct = pct
+                        onProgress(pct, remoteBytes)
+                    }
+                }
+            }
+        }
+
+        let result: CommandResult = await withCheckedContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: adbPath)
             process.arguments = ["-s", serial, "push", "-p", localURL.path, remoteFilePath]
@@ -217,9 +243,8 @@ final class ADBService: @unchecked Sendable {
                 if chunk.isEmpty { return }
                 if let str = String(data: chunk, encoding: .utf8) {
                     outputBox.append(str)
-                    // Parse adb push progress like "[ 42%] /path..."
                     if let pct = Self.parseProgress(from: str) {
-                        onProgress(pct)
+                        onProgress(pct, expectedBytes > 0 ? Int64(Double(expectedBytes) * pct) : nil)
                     }
                 }
             }
@@ -252,6 +277,12 @@ final class ADBService: @unchecked Sendable {
                 continuation.resume(returning: CommandResult(status: -1, output: error.localizedDescription))
             }
         }
+
+        pollTask.cancel()
+        if result.status == 0 {
+            onProgress(1.0, expectedBytes > 0 ? expectedBytes : nil)
+        }
+        return result
     }
 
     private static func parseProgress(from text: String) -> Double? {

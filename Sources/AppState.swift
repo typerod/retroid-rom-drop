@@ -25,6 +25,7 @@ final class AppState: ObservableObject {
     @Published var showRemoteBrowser: Bool = false
     @Published var showLogs: Bool = false
     @Published var isDropTargeted: Bool = false
+    @Published var currentTransferredBytes: Int64 = 0
     @Published var remoteFiles: [String] = []
 
     private let adb = ADBService.shared
@@ -262,18 +263,20 @@ final class AppState: ObservableObject {
         var doneCount = 0
         var failCount = 0
 
-        for idx in queue.indices {
-            if cancelRequested {
-                statusMessage = "Transfer canceled."
-                log("Transfer canceled by user.")
+        // Continuously pull the next queued item so files added mid-transfer are picked up automatically!
+        while !cancelRequested {
+            guard let idx = queue.firstIndex(where: {
+                if case .queued = $0.status { return true }
+                return false
+            }) else {
                 break
             }
-            guard case .queued = queue[idx].status else { continue }
 
             let item = queue[idx]
             let remoteFull = "\(storage.romsPath)/\(item.targetSystem)/\(item.relativePath)"
             let remoteDir = (remoteFull as NSString).deletingLastPathComponent
 
+            currentTransferredBytes = 0
             queue[idx].status = .transferring(0.0)
             statusMessage = "Copying \(item.fileName) → \(item.targetSystem)…"
             log("Pushing \(item.fileName) (\(item.formattedSize)) → \(remoteFull)")
@@ -282,25 +285,37 @@ final class AppState: ObservableObject {
             let res = await adb.pushFile(
                 serial: dev.id,
                 localURL: item.url,
+                expectedBytes: item.sizeBytes,
                 remoteDir: remoteDir,
                 remoteFilePath: remoteFull
-            ) { [weak self] pct in
+            ) { [weak self] pct, bytes in
                 Task { @MainActor in
                     guard let self, let i = self.queue.firstIndex(where: { $0.id == itemID }) else { return }
                     self.queue[i].status = .transferring(pct)
+                    if let bytes {
+                        self.currentTransferredBytes = bytes
+                    }
+                    let doneStr = bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+                    let pctStr = String(format: "%.0f%%", pct * 100)
+                    if let doneStr {
+                        self.statusMessage = "Copying \(item.fileName) — \(doneStr) / \(item.formattedSize) (\(pctStr))"
+                    } else {
+                        self.statusMessage = "Copying \(item.fileName) — \(pctStr)"
+                    }
                 }
             }
 
+            guard let finalIdx = queue.firstIndex(where: { $0.id == itemID }) else { continue }
             if res.status == 0 {
-                queue[idx].status = .done
+                queue[finalIdx].status = .done
                 doneCount += 1
                 log("Done: \(item.fileName)")
             } else if cancelRequested {
-                queue[idx].status = .queued
+                queue[finalIdx].status = .queued
             } else {
                 let err = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
                     .split(separator: "\n").last.map(String.init) ?? "Unknown error"
-                queue[idx].status = .failed(err)
+                queue[finalIdx].status = .failed(err)
                 failCount += 1
                 log("Failed: \(item.fileName) — \(err)")
             }

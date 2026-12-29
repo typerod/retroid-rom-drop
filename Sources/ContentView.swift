@@ -251,7 +251,7 @@ struct ContentView: View {
                                     .lineLimit(1)
                             }
 
-                            if !state.isTransferring {
+                            if !isActiveItem(item.status) {
                                 Button {
                                     state.removeItem(item.id)
                                 } label: {
@@ -327,12 +327,10 @@ struct ContentView: View {
                 Button("Add More…") {
                     pickFiles()
                 }
-                .disabled(state.isTransferring)
 
                 Button("Clear Done") {
                     state.clearCompleted()
                 }
-                .disabled(state.isTransferring)
 
                 Button("Clear All") {
                     state.clearAll()
@@ -362,6 +360,11 @@ struct ContentView: View {
     }
 
     // MARK: - Helpers
+    private func isActiveItem(_ status: TransferStatus) -> Bool {
+        if case .transferring = status { return true }
+        return false
+    }
+
     @ViewBuilder
     private func statusIcon(for status: TransferStatus) -> some View {
         switch status {
