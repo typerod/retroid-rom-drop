@@ -29,7 +29,7 @@ A lightweight, native macOS SwiftUI app for copying ROMs to Android gaming handh
 
 ## Installation
 
-1. Download **`RetroidROMDrop-1.0.7-arm64.dmg`** from the [Releases](https://github.com/typerod/retroid-rom-drop/releases) page.
+1. Download **`RetroidROMDrop-1.0.8-arm64.dmg`** from the [Releases](https://github.com/typerod/retroid-rom-drop/releases) page.
 2. Open the `.dmg` and drag **Retroid ROM Drop** into **Applications**.
 3. On first launch (since the app is ad-hoc signed, not Apple-notarized), right-click **Retroid ROM Drop** → **Open** (or allow it in **System Settings → Privacy & Security**).
 
@@ -44,7 +44,7 @@ No Xcode project required — builds directly with Swift Command Line Tools:
 
 Output:
 - App bundle: `build/RetroidROMDrop.app`
-- Installer DMG: `build/RetroidROMDrop-1.0.7-arm64.dmg`
+- Installer DMG: `build/RetroidROMDrop-1.0.8-arm64.dmg`
 
 ## License
 

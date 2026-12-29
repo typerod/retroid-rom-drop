@@ -251,6 +251,17 @@ struct ContentView: View {
                                     .lineLimit(1)
                             }
 
+                            if case .failed = item.status {
+                                Button {
+                                    Task { await state.retryItem(item.id) }
+                                } label: {
+                                    Image(systemName: "arrow.clockwise.circle.fill")
+                                        .foregroundStyle(.orange)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Retry this file")
+                            }
+
                             if !isActiveItem(item.status) {
                                 Button {
                                     state.removeItem(item.id)
@@ -336,6 +347,16 @@ struct ContentView: View {
                     state.clearAll()
                 }
                 .disabled(state.isTransferring)
+            }
+
+            if state.failedCount > 0 {
+                Button {
+                    Task { await state.retryFailed() }
+                } label: {
+                    Label("Retry Failed (\(state.failedCount))", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
             }
 
             if state.isTransferring {

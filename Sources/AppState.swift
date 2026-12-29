@@ -55,6 +55,13 @@ final class AppState: ObservableObject {
         }.count
     }
 
+    var failedCount: Int {
+        queue.filter {
+            if case .failed = $0.status { return true }
+            return false
+        }.count
+    }
+
     func log(_ message: String) {
         let fmt = DateFormatter()
         fmt.dateFormat = "HH:mm:ss"
@@ -221,6 +228,46 @@ final class AppState: ObservableObject {
             }
         }
         statusMessage = "Set all queued files to \(target)."
+    }
+
+    func retryFailed() async {
+        var count = 0
+        for i in queue.indices {
+            if case .failed = queue[i].status {
+                queue[i].status = .queued
+                count += 1
+            }
+        }
+        guard count > 0 else { return }
+        log("Re-queued \(count) failed file(s) for retry.")
+        if !isTransferring {
+            if selectedDevice == nil {
+                await refreshAll()
+            }
+            if selectedDevice != nil {
+                await startTransfer()
+            } else {
+                statusMessage = "Re-queued \(count) file(s) — reconnect Retroid and click Push."
+            }
+        } else {
+            statusMessage = "Re-queued \(count) failed file(s)."
+        }
+    }
+
+    func retryItem(_ id: UUID) async {
+        guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        queue[i].status = .queued
+        log("Re-queued \(queue[i].fileName) for retry.")
+        if !isTransferring {
+            if selectedDevice == nil {
+                await refreshAll()
+            }
+            if selectedDevice != nil {
+                await startTransfer()
+            } else {
+                statusMessage = "Re-queued \(queue[i].fileName) — reconnect Retroid and click Push."
+            }
+        }
     }
 
     func removeItem(_ id: UUID) {
