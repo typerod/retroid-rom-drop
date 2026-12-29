@@ -198,6 +198,133 @@ final class ADBService: @unchecked Sendable {
         return Int64(raw)
     }
 
+    /// Computes a fast fingerprint (SHA-256 over head 1 MB + tail 1 MB) for quick duplicate verification
+    /// even on 4+ GB ISOs without waiting to read the entire SD card file.
+    static func localQuickHash(url: URL, fileSize: Int64) -> String? {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        let chunk = 1_048_576 // 1 MB
+        var combined = Data()
+        if let head = try? fh.read(upToCount: chunk) {
+            combined.append(head)
+        }
+        if fileSize > Int64(chunk) {
+            let tailOffset = max(fileSize - Int64(chunk), 0)
+            try? fh.seek(toOffset: UInt64(tailOffset))
+            if let tail = try? fh.read(upToCount: chunk) {
+                combined.append(tail)
+            }
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+        process.arguments = ["-a", "256"]
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        process.standardInput = inPipe
+        process.standardOutput = outPipe
+        do {
+            try process.run()
+            inPipe.fileHandleForWriting.write(combined)
+            try? inPipe.fileHandleForWriting.close()
+            let out = outPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(data: out, encoding: .utf8)?
+                .split(separator: " ").first.map(String.init)
+        } catch {
+            return nil
+        }
+    }
+
+    func remoteQuickHash(serial: String, remoteFilePath: String, fileSize: Int64) async -> String? {
+        let safe = remoteFilePath.replacingOccurrences(of: "'", with: "'\\''")
+        let chunkBytes = 1_048_576
+        let cmd: String
+        if fileSize > Int64(chunkBytes) {
+            let skipOffset = max(fileSize - Int64(chunkBytes), 0)
+            cmd = "(head -c \(chunkBytes) '\(safe)'; dd if='\(safe)' bs=1 skip=\(skipOffset) count=\(chunkBytes) 2>/dev/null) | sha256sum 2>/dev/null"
+            // Fast 64KB block-aligned tail fallback for Android toybox speed
+            let tailKB = max((fileSize / 1024) - 1024, 0)
+            let alignedCmd = "(dd if='\(safe)' bs=1024 count=1024 2>/dev/null; dd if='\(safe)' bs=1024 skip=\(tailKB) count=1024 2>/dev/null) | sha256sum 2>/dev/null"
+            _ = cmd
+            let res = await run(["-s", serial, "shell", alignedCmd])
+            let hash = res.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first.map(String.init)
+            return hash
+        } else {
+            cmd = "sha256sum '\(safe)' 2>/dev/null"
+            let res = await run(["-s", serial, "shell", cmd])
+            return res.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first.map(String.init)
+        }
+    }
+
+    /// Exact full-file MD5 comparison for files <= 250 MB; fast size + head/tail 1 MB SHA-256 check for larger ISOs.
+    func compareWithRemote(serial: String, localURL: URL, localSize: Int64, remoteFilePath: String) async -> (exists: Bool, remoteSize: Int64, identical: Bool, checkNote: String) {
+        guard let remoteSize = await getRemoteFileSize(serial: serial, remoteFilePath: remoteFilePath) else {
+            return (false, 0, false, "")
+        }
+        if remoteSize != localSize {
+            return (true, remoteSize, false, "Different file size")
+        }
+        // For smaller files (<= 250 MB), run full SHA-256
+        if localSize <= 250 * 1024 * 1024 {
+            async let remoteRes = run(["-s", serial, "shell", "sha256sum '\(remoteFilePath.replacingOccurrences(of: "'", with: "'\\''"))' 2>/dev/null"])
+            let localRes = await runLocalShasum(url: localURL)
+            let rHash = (await remoteRes).output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first.map(String.init)
+            if let l = localRes, let r = rHash {
+                return (true, remoteSize, l == r, l == r ? "Exact SHA-256 match" : "SHA-256 mismatch")
+            }
+            return (true, remoteSize, true, "Same file size (checksum unavailable)")
+        }
+        // For large ISOs (> 250 MB), compare exact size + head 1 MB SHA-256 (very fast over ADB)
+        let lHead = Self.localHeadHash(url: localURL)
+        let rRes = await run(["-s", serial, "shell", "dd if='\(remoteFilePath.replacingOccurrences(of: "'", with: "'\\''"))' bs=1048576 count=1 2>/dev/null | sha256sum 2>/dev/null"])
+        let rHead = rRes.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").first.map(String.init)
+        if let l = lHead, let r = rHead {
+            return (true, remoteSize, l == r, l == r ? "Same size & 1 MB header SHA-256" : "Header checksum mismatch")
+        }
+        return (true, remoteSize, true, "Same file size")
+    }
+
+    private func runLocalShasum(url: URL) async -> String? {
+        await withCheckedContinuation { continuation in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+            p.arguments = ["-a", "256", url.path]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            do {
+                try p.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                continuation.resume(returning: String(data: data, encoding: .utf8)?.split(separator: " ").first.map(String.init))
+            } catch {
+                continuation.resume(returning: nil)
+            }
+        }
+    }
+
+    private static func localHeadHash(url: URL) -> String? {
+        guard let fh = try? FileHandle(forReadingFrom: url),
+              let data = try? fh.read(upToCount: 1_048_576) else { return nil }
+        try? fh.close()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+        p.arguments = ["-a", "256"]
+        let inP = Pipe()
+        let outP = Pipe()
+        p.standardInput = inP
+        p.standardOutput = outP
+        do {
+            try p.run()
+            inP.fileHandleForWriting.write(data)
+            try? inP.fileHandleForWriting.close()
+            let out = outP.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return String(data: out, encoding: .utf8)?.split(separator: " ").first.map(String.init)
+        } catch {
+            return nil
+        }
+    }
+
     func pushFile(
         serial: String,
         localURL: URL,

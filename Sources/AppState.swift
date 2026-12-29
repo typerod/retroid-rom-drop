@@ -29,9 +29,28 @@ final class AppState: ObservableObject {
     @Published var currentSpeedMBps: Double = 0
     @Published var currentETAString: String = ""
     @Published var remoteFiles: [String] = []
+    @Published var duplicatePrompt: DuplicatePrompt?
+
+    enum DuplicateAction {
+        case skip
+        case skipAllIdentical
+        case overwrite
+    }
+
+    struct DuplicatePrompt: Identifiable {
+        let id = UUID()
+        let fileName: String
+        let targetSystem: String
+        let localSize: Int64
+        let remoteSize: Int64
+        let identical: Bool
+        let checkNote: String
+    }
 
     private let adb = ADBService.shared
     private var cancelRequested = false
+    private var duplicateContinuation: CheckedContinuation<DuplicateAction, Never>?
+    private var skipAllIdenticalForRun = false
 
     var selectedDevice: ADBDevice? {
         devices.first(where: { $0.id == selectedDeviceID }) ?? devices.first
@@ -356,9 +375,12 @@ final class AppState: ObservableObject {
 
         isTransferring = true
         cancelRequested = false
+        skipAllIdenticalForRun = false
         defer {
             isTransferring = false
             cancelRequested = false
+            skipAllIdenticalForRun = false
+            duplicatePrompt = nil
         }
 
         var doneCount = 0
@@ -376,6 +398,41 @@ final class AppState: ObservableObject {
             let item = queue[idx]
             let remoteFull = "\(storage.romsPath)/\(item.targetSystem)/\(item.relativePath)"
             let remoteDir = (remoteFull as NSString).deletingLastPathComponent
+
+            // Pre-flight duplicate check (size + SHA-256)
+            statusMessage = "Checking if \(item.fileName) already exists…"
+            let cmp = await adb.compareWithRemote(
+                serial: dev.id,
+                localURL: item.url,
+                localSize: item.sizeBytes,
+                remoteFilePath: remoteFull
+            )
+            if cmp.exists {
+                let action: DuplicateAction
+                if cmp.identical && skipAllIdenticalForRun {
+                    action = .skip
+                } else {
+                    action = await askDuplicateAction(
+                        DuplicatePrompt(
+                            fileName: item.fileName,
+                            targetSystem: item.targetSystem,
+                            localSize: item.sizeBytes,
+                            remoteSize: cmp.remoteSize,
+                            identical: cmp.identical,
+                            checkNote: cmp.checkNote
+                        )
+                    )
+                }
+                if action == .skipAllIdentical {
+                    skipAllIdenticalForRun = true
+                }
+                if action == .skip || action == .skipAllIdentical {
+                    queue[idx].status = .skipped(cmp.identical ? "Identical" : "Exists")
+                    log("Skipped: \(item.fileName) (\(cmp.checkNote))")
+                    continue
+                }
+                log("Overwriting: \(item.fileName) (\(cmp.checkNote))")
+            }
 
             currentTransferredBytes = 0
             currentSpeedMBps = 0
@@ -453,6 +510,20 @@ final class AppState: ObservableObject {
         let h = m / 60
         let remM = m % 60
         return "~\(h)h \(remM)m left"
+    }
+
+    private func askDuplicateAction(_ prompt: DuplicatePrompt) async -> DuplicateAction {
+        await withCheckedContinuation { continuation in
+            self.duplicateContinuation = continuation
+            self.duplicatePrompt = prompt
+        }
+    }
+
+    func resolveDuplicatePrompt(_ action: DuplicateAction) {
+        let cont = duplicateContinuation
+        duplicateContinuation = nil
+        duplicatePrompt = nil
+        cont?.resume(returning: action)
     }
 
     func cancelTransfer() {

@@ -28,6 +28,9 @@ struct ContentView: View {
         .sheet(isPresented: $state.showRemoteBrowser) {
             RemoteBrowserSheet(state: state)
         }
+        .sheet(item: $state.duplicatePrompt) { prompt in
+            DuplicateConfirmSheet(prompt: prompt, state: state)
+        }
     }
 
     // MARK: - Header
@@ -550,5 +553,81 @@ struct RemoteBrowserSheet: View {
         }
         .padding(20)
         .frame(width: 560, height: 440)
+    }
+}
+
+struct DuplicateConfirmSheet: View {
+    let prompt: AppState.DuplicatePrompt
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: prompt.identical ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(prompt.identical ? .green : .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("File Already Exists on SD Card")
+                        .font(.headline)
+                    Text(prompt.identical ? "Appears identical" : "File differs from local copy")
+                        .font(.caption)
+                        .foregroundStyle(prompt.identical ? .green : .orange)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(prompt.fileName)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(2)
+                Text("ROMs/\(prompt.targetSystem)/")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                Divider()
+                HStack {
+                    Text("Local size:")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(ByteCountFormatter.string(fromByteCount: prompt.localSize, countStyle: .file))
+                        .font(.callout.monospacedDigit())
+                }
+                HStack {
+                    Text("SD card size:")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(ByteCountFormatter.string(fromByteCount: prompt.remoteSize, countStyle: .file))
+                        .font(.callout.monospacedDigit())
+                }
+                HStack {
+                    Text("Check:")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(prompt.checkNote)
+                        .font(.caption)
+                        .foregroundStyle(prompt.identical ? .green : .orange)
+                }
+            }
+            .padding(12)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+
+            HStack {
+                if prompt.identical {
+                    Button("Skip All Identical") {
+                        state.resolveDuplicatePrompt(.skipAllIdentical)
+                    }
+                }
+                Spacer()
+                Button("Skip") {
+                    state.resolveDuplicatePrompt(.skip)
+                }
+                Button("Overwrite") {
+                    state.resolveDuplicatePrompt(.overwrite)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(prompt.identical ? .orange : .accentColor)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .interactiveDismissDisabled(true)
     }
 }
