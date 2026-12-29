@@ -228,6 +228,21 @@ final class AppState: ObservableObject {
         }
     }
 
+    func autoAssignUnassignedQueued() {
+        let target = effectiveTargetFolder
+        guard !target.isEmpty else { return }
+        var updated = 0
+        for i in queue.indices {
+            if case .queued = queue[i].status, queue[i].targetSystem.isEmpty {
+                queue[i].targetSystem = target
+                updated += 1
+            }
+        }
+        if updated > 0 {
+            statusMessage = "Assigned \(updated) queued file(s) → ROMs/\(target)/"
+        }
+    }
+
     func applySelectedSystemToQueued() {
         let target = effectiveTargetFolder
         guard !target.isEmpty else {

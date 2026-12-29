@@ -157,6 +157,9 @@ struct ContentView: View {
             }
             .labelsHidden()
             .frame(width: 260)
+            .onChange(of: state.selectedSystem) { _ in
+                state.autoAssignUnassignedQueued()
+            }
 
             TextField("Optional subfolder", text: $state.customSubfolder)
                 .textFieldStyle(.roundedBorder)
