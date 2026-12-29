@@ -1,0 +1,348 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var devices: [ADBDevice] = []
+    @Published var mdnsServices: [MDNSService] = []
+    @Published var selectedDeviceID: String = ""
+    @Published var manualAddress: String = UserDefaults.standard.string(forKey: "lastAddress") ?? ""
+    @Published var pairAddress: String = ""
+    @Published var pairCode: String = ""
+
+    @Published var storageInfo: StorageInfo?
+    @Published var systemFolders: [String] = SystemCatalog.commonSystems
+    @Published var selectedSystem: String = "ps2"
+    @Published var customSubfolder: String = ""
+    @Published var autoDetectSystem: Bool = true
+
+    @Published var queue: [QueuedROM] = []
+    @Published var isTransferring: Bool = false
+    @Published var isBusy: Bool = false
+    @Published var statusMessage: String = "Ready"
+    @Published var logs: [String] = []
+    @Published var showPairSheet: Bool = false
+    @Published var showRemoteBrowser: Bool = false
+    @Published var showLogs: Bool = false
+    @Published var isDropTargeted: Bool = false
+    @Published var remoteFiles: [String] = []
+
+    private let adb = ADBService.shared
+    private var cancelRequested = false
+
+    var selectedDevice: ADBDevice? {
+        devices.first(where: { $0.id == selectedDeviceID }) ?? devices.first
+    }
+
+    var effectiveTargetFolder: String {
+        let sub = customSubfolder.trimmingCharacters(in: CharacterSet(charactersIn: " /"))
+        if sub.isEmpty { return selectedSystem }
+        return "\(selectedSystem)/\(sub)"
+    }
+
+    var totalQueuedBytes: Int64 {
+        queue.filter {
+            if case .queued = $0.status { return true }
+            return false
+        }.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    var queuedCount: Int {
+        queue.filter {
+            if case .queued = $0.status { return true }
+            return false
+        }.count
+    }
+
+    func log(_ message: String) {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm:ss"
+        let line = "[\(fmt.string(from: Date()))] \(message)"
+        logs.append(line)
+        if logs.count > 200 {
+            logs.removeFirst(logs.count - 200)
+        }
+    }
+
+    func refreshAll() async {
+        guard adb.isADBAvailable else {
+            statusMessage = "adb not found. Install via: brew install android-platform-tools"
+            log("Error: adb binary not found at \(adb.adbPath)")
+            return
+        }
+
+        isBusy = true
+        defer { isBusy = false }
+
+        let foundDevices = await adb.discoverDevices()
+        let foundMDNS = await adb.discoverMDNS()
+
+        devices = foundDevices
+        mdnsServices = foundMDNS
+
+        if let firstConnect = foundMDNS.first(where: { $0.type == "connect" }) {
+            if manualAddress.isEmpty || !foundDevices.contains(where: { $0.id == manualAddress }) {
+                manualAddress = firstConnect.address
+            }
+        }
+        if let firstPair = foundMDNS.first(where: { $0.type == "pairing" }), pairAddress.isEmpty {
+            pairAddress = firstPair.address
+        }
+
+        if selectedDeviceID.isEmpty || !foundDevices.contains(where: { $0.id == selectedDeviceID }) {
+            selectedDeviceID = foundDevices.first?.id ?? ""
+        }
+
+        if let dev = selectedDevice {
+            statusMessage = "Connected to \(dev.displayName)"
+            await loadStorageAndSystems(serial: dev.id)
+        } else {
+            storageInfo = nil
+            statusMessage = foundMDNS.isEmpty
+                ? "No Retroid connected. Plug in USB or enable Wireless debugging."
+                : "Found Wi-Fi device — click Connect (or Pair if first time)."
+        }
+    }
+
+    func loadStorageAndSystems(serial: String) async {
+        if let info = await adb.fetchStorageInfo(serial: serial) {
+            storageInfo = info
+            systemFolders = await adb.listSystemFolders(serial: serial, romsPath: info.romsPath)
+            if !systemFolders.contains(selectedSystem), let first = systemFolders.first {
+                selectedSystem = first
+            }
+            log("SD card detected: \(info.sdRoot) (\(info.free) free / \(info.total))")
+        } else {
+            storageInfo = nil
+            log("No external SD card found on \(serial)")
+        }
+    }
+
+    func connectManual() async {
+        let addr = manualAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !addr.isEmpty else { return }
+        isBusy = true
+        defer { isBusy = false }
+
+        log("Connecting to \(addr)…")
+        let res = await adb.connect(address: addr)
+        let out = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        log(out.isEmpty ? "adb connect finished" : out)
+
+        if out.lowercased().contains("connected to") || out.lowercased().contains("already connected") {
+            UserDefaults.standard.set(addr, forKey: "lastAddress")
+            await refreshAll()
+        } else {
+            statusMessage = "Connection failed — you may need to Pair first."
+        }
+    }
+
+    func pairDevice() async {
+        let addr = pairAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = pairCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !addr.isEmpty, !code.isEmpty else { return }
+
+        isBusy = true
+        defer { isBusy = false }
+
+        log("Pairing with \(addr)…")
+        let res = await adb.pair(address: addr, code: code)
+        let out = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        log(out)
+
+        if out.lowercased().contains("successfully paired") {
+            showPairSheet = false
+            pairCode = ""
+            statusMessage = "Paired! Connecting…"
+            await refreshAll()
+            if selectedDevice == nil && !manualAddress.isEmpty {
+                await connectManual()
+            }
+        } else {
+            statusMessage = "Pairing failed: check IP:port and 6-digit code."
+        }
+    }
+
+    func addURLs(_ urls: [URL]) {
+        let fm = FileManager.default
+        var added = 0
+        var skippedJunk = 0
+
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+
+            if isDir.boolValue {
+                let enumerator = fm.enumerator(
+                    at: url,
+                    includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                    options: []
+                )
+                let basePath = url.deletingLastPathComponent().path
+                while let item = enumerator?.nextObject() as? URL {
+                    let vals = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    guard vals?.isRegularFile == true else { continue }
+                    if SystemCatalog.isMacJunk(item) {
+                        skippedJunk += 1
+                        continue
+                    }
+                    let rel = item.path.replacingOccurrences(of: basePath + "/", with: "")
+                    let size = Int64(vals?.fileSize ?? 0)
+                    let target = autoDetectSystem ? SystemCatalog.guessSystem(for: item, fallback: effectiveTargetFolder) : effectiveTargetFolder
+                    queue.append(QueuedROM(url: item, relativePath: rel, sizeBytes: size, targetSystem: target))
+                    added += 1
+                }
+            } else {
+                if SystemCatalog.isMacJunk(url) {
+                    skippedJunk += 1
+                    continue
+                }
+                let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                let target = autoDetectSystem ? SystemCatalog.guessSystem(for: url, fallback: effectiveTargetFolder) : effectiveTargetFolder
+                queue.append(QueuedROM(url: url, relativePath: url.lastPathComponent, sizeBytes: size, targetSystem: target))
+                added += 1
+            }
+        }
+
+        if added > 0 {
+            log("Queued \(added) file(s)" + (skippedJunk > 0 ? " (skipped \(skippedJunk) macOS junk file(s))" : ""))
+            statusMessage = "Queued \(added) file(s) — ready to push."
+        } else if skippedJunk > 0 {
+            statusMessage = "Skipped \(skippedJunk) macOS junk file(s) (._* / .DS_Store)."
+        }
+    }
+
+    func applySelectedSystemToQueued() {
+        let target = effectiveTargetFolder
+        for i in queue.indices {
+            if case .queued = queue[i].status {
+                queue[i].targetSystem = target
+            }
+        }
+        statusMessage = "Set all queued files to \(target)."
+    }
+
+    func removeItem(_ id: UUID) {
+        queue.removeAll { $0.id == id }
+    }
+
+    func clearCompleted() {
+        queue.removeAll {
+            switch $0.status {
+            case .done, .skipped: return true
+            default: return false
+            }
+        }
+    }
+
+    func clearAll() {
+        guard !isTransferring else { return }
+        queue.removeAll()
+        statusMessage = "Queue cleared."
+    }
+
+    func startTransfer() async {
+        guard let dev = selectedDevice else {
+            statusMessage = "Connect your Retroid first!"
+            return
+        }
+        guard let storage = storageInfo else {
+            statusMessage = "No SD card detected on device."
+            return
+        }
+        guard !isTransferring else { return }
+
+        isTransferring = true
+        cancelRequested = false
+        defer {
+            isTransferring = false
+            cancelRequested = false
+        }
+
+        var doneCount = 0
+        var failCount = 0
+
+        for idx in queue.indices {
+            if cancelRequested {
+                statusMessage = "Transfer canceled."
+                log("Transfer canceled by user.")
+                break
+            }
+            guard case .queued = queue[idx].status else { continue }
+
+            let item = queue[idx]
+            let remoteFull = "\(storage.romsPath)/\(item.targetSystem)/\(item.relativePath)"
+            let remoteDir = (remoteFull as NSString).deletingLastPathComponent
+
+            queue[idx].status = .transferring(0.0)
+            statusMessage = "Copying \(item.fileName) → \(item.targetSystem)…"
+            log("Pushing \(item.fileName) (\(item.formattedSize)) → \(remoteFull)")
+
+            let itemID = item.id
+            let res = await adb.pushFile(
+                serial: dev.id,
+                localURL: item.url,
+                remoteDir: remoteDir,
+                remoteFilePath: remoteFull
+            ) { [weak self] pct in
+                Task { @MainActor in
+                    guard let self, let i = self.queue.firstIndex(where: { $0.id == itemID }) else { return }
+                    self.queue[i].status = .transferring(pct)
+                }
+            }
+
+            if res.status == 0 {
+                queue[idx].status = .done
+                doneCount += 1
+                log("Done: \(item.fileName)")
+            } else if cancelRequested {
+                queue[idx].status = .queued
+            } else {
+                let err = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .split(separator: "\n").last.map(String.init) ?? "Unknown error"
+                queue[idx].status = .failed(err)
+                failCount += 1
+                log("Failed: \(item.fileName) — \(err)")
+            }
+        }
+
+        if !cancelRequested {
+            statusMessage = "Finished: \(doneCount) copied" + (failCount > 0 ? ", \(failCount) failed" : "!")
+        }
+        await loadStorageAndSystems(serial: dev.id)
+    }
+
+    func cancelTransfer() {
+        cancelRequested = true
+        adb.cancelActiveTransfer()
+    }
+
+    func cleanJunkInSelectedSystem() async {
+        guard let dev = selectedDevice, let storage = storageInfo else { return }
+        isBusy = true
+        defer { isBusy = false }
+        let path = "\(storage.romsPath)/\(effectiveTargetFolder)"
+        statusMessage = "Cleaning ._* files in \(effectiveTargetFolder)…"
+        log("Cleaning macOS junk in \(path)…")
+        let count = await adb.cleanMacJunk(serial: dev.id, dirPath: path)
+        log("Removed \(count) macOS junk file(s) from \(effectiveTargetFolder)")
+        statusMessage = count > 0 ? "Cleaned \(count) macOS junk file(s)!" : "No ._* junk found in \(effectiveTargetFolder)."
+        await loadStorageAndSystems(serial: dev.id)
+    }
+
+    func launchESDE() async {
+        guard let dev = selectedDevice else { return }
+        log("Launching ES-DE on \(dev.displayName)…")
+        let res = await adb.launchESDE(serial: dev.id)
+        statusMessage = res.status == 0 ? "Launched ES-DE on Retroid!" : "Failed to launch ES-DE."
+    }
+
+    func openRemoteBrowser() async {
+        guard let dev = selectedDevice, let storage = storageInfo else { return }
+        isBusy = true
+        let path = "\(storage.romsPath)/\(effectiveTargetFolder)"
+        remoteFiles = await adb.listRemoteFiles(serial: dev.id, dirPath: path)
+        isBusy = false
+        showRemoteBrowser = true
+    }
+}
