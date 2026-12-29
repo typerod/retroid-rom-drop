@@ -394,7 +394,9 @@ final class AppState: ObservableObject {
                 remoteFilePath: remoteFull
             ) { [weak self] pct, bytes in
                 Task { @MainActor in
-                    guard let self, let i = self.queue.firstIndex(where: { $0.id == itemID }) else { return }
+                    guard let self,
+                          let i = self.queue.firstIndex(where: { $0.id == itemID }),
+                          case .transferring = self.queue[i].status else { return }
                     self.queue[i].status = .transferring(pct)
                     let pctStr = String(format: "%.0f%%", pct * 100)
                     let elapsed = Date().timeIntervalSince(itemStart)
