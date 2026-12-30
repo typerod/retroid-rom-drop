@@ -29,9 +29,17 @@ A lightweight, native macOS SwiftUI app for copying ROMs to Android gaming handh
 
 ## Installation
 
+### macOS (Apple Silicon)
 1. Download **`RetroidROMDrop-1.1.5-arm64.dmg`** from the [Releases](https://github.com/typerod/retroid-rom-drop/releases) page.
 2. Open the `.dmg` and drag **Retroid ROM Drop** into **Applications**.
 3. On first launch (since the app is ad-hoc signed, not Apple-notarized), right-click **Retroid ROM Drop** → **Open** (or allow it in **System Settings → Privacy & Security**).
+
+### Windows (x64)
+1. Install Android Platform Tools (`adb.exe`) and make sure it's on your `PATH` (e.g., `winget install Google.PlatformTools`).
+2. Download **`RetroidROMDrop-Windows-x64.exe`** from the [Releases](https://github.com/typerod/retroid-rom-drop/releases) page (built automatically by GitHub Actions from [`windows/`](windows/)).
+3. Run it directly — no installer or Python needed.
+
+*(To build the Windows `.exe` locally on Windows, run `windows\build-exe.bat`.)*
 
 ## Building from Source
 
